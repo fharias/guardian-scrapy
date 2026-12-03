@@ -130,7 +130,7 @@ func main() {
 		logger.Error("ja4source", "err", err)
 		os.Exit(1)
 	}
-	var repReader *reputation.Reader
+	var repReader reputation.Lookup
 	if cfg.Reputation.Enabled {
 		repReader = reputation.NewReader(rdb, cfg.Reputation) // uno para todas las apps
 	}

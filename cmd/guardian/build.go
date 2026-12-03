@@ -46,8 +46,8 @@ type chainDeps struct {
 	preserveHost  bool // preserve_host: requiere reinicio
 	clientip      *clientip.Resolver
 	ja4Source     ja4source.Source
-	repReader     *reputation.Reader // nil = reputación apagada
-	aclStore      *acl.Store         // nil = Admin API apagada
+	repReader     reputation.Lookup // nil = reputación apagada
+	aclStore      *acl.Store        // nil = Admin API apagada
 	bots          *goodbot.Verifier
 	ch            *challenge.Service
 	mets          *metrics.Metrics

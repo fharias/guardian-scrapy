@@ -268,7 +268,7 @@ func Rules(e *rules.Engine, bots *goodbot.Verifier, dnsTimeout time.Duration) Mi
 	}
 }
 
-func Reputation(rep *reputation.Reader, log *slog.Logger) Middleware {
+func Reputation(rep reputation.Lookup, log *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		if rep == nil {
 			return next
