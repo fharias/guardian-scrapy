@@ -62,3 +62,36 @@ func TestRegisterSinkPanics(t *testing.T) {
 		}()
 	}
 }
+
+type busOptions struct {
+	Bus string `yaml:"bus"`
+}
+
+func TestDecodeOptionsLeeLasLlaves(t *testing.T) {
+	d := SinkDeps{Config: Config{Options: map[string]any{"bus": "prod"}}}
+	var o busOptions
+	if err := d.DecodeOptions(&o); err != nil {
+		t.Fatal(err)
+	}
+	if o.Bus != "prod" {
+		t.Fatalf("Bus = %q", o.Bus)
+	}
+}
+
+func TestDecodeOptionsRechazaLlavesDesconocidas(t *testing.T) {
+	d := SinkDeps{Config: Config{Options: map[string]any{"bus": "x", "bus_nmae": 1}}}
+	var o busOptions
+	if err := d.DecodeOptions(&o); err == nil {
+		t.Fatal("debía rechazar la llave mal escrita")
+	}
+}
+
+func TestDecodeOptionsSinOptionsNoEsError(t *testing.T) {
+	var o busOptions
+	if err := (SinkDeps{}).DecodeOptions(&o); err != nil {
+		t.Fatalf("sin options debía ser válido: %v", err)
+	}
+	if o.Bus != "" {
+		t.Fatalf("Bus = %q, esperaba vacío", o.Bus)
+	}
+}

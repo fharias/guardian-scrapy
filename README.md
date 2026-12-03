@@ -97,7 +97,7 @@ flowchart TD
 | --- | --- | --- |
 | Proxy y servidores | `cmd/guardian` | YAML con recarga en caliente, HTTP, HTTPS, PROXY protocol, métricas, trazas, Valkey y apagado |
 | Agregador | `cmd/aggregator` | Lee SQS o Kafka, cuenta IPs distintas por JA4 y marca la reputación en Valkey |
-| Reputación | `internal/reputation` | HyperLogLog por JA4 y la marca que el proxy consulta |
+| Reputación | `internal/reputation` | HyperLogLog por JA4. El proxy solo ve la interfaz `Lookup` |
 | ACL | `internal/acl` | Bloqueos y allowlist de la Admin API en Valkey, con caché local |
 | Admin API | `internal/admin` | HTTP interno con token para escribir la ACL y pedir una recarga |
 | ClientHello | `internal/tlshello` | Foto del saludo TLS, JA4 y una línea `tls_hello` por conexión |
@@ -116,7 +116,7 @@ flowchart TD
 | Middleware | `internal/middleware` | Cadena, señales, página de desafío y corte en `block` |
 | Métricas | `internal/metrics` | Contadores, histograma y gauge de la cadena protegida |
 | Trazas | `internal/tracing` | Exporter OTLP/HTTP, muestreo y `Traceparent` hacia el upstream |
-| Eventos | `internal/events` | Veredicto hacia log, SQS, Kinesis o Kafka, con la IP en HMAC y un buffer que descarta si se llena |
+| Eventos | `internal/events` | Veredicto hacia log, SQS, Kinesis, Kafka o un sink registrado, con la IP en HMAC y un buffer que descarta si se llena |
 | Veredicto | `internal/verdict` | IP, huella, señales, score, decisión, `trace_id` y `config_version` |
 | Límite de tasa | `internal/ratelimit` | Token bucket en Valkey, memoria y failover |
 
@@ -376,6 +376,8 @@ La región, el endpoint y las credenciales salen del SDK: `AWS_REGION`, `AWS_END
 
 `Emit` no espera al destino. Si el canal está lleno, descarta el evento y suma `guardian_events_dropped_total` con el motivo `buffer_full`. Si el sink ya cerró, el motivo es `closed`. Un error del destino, ya con el evento fuera del canal, suma `guardian_events_sink_errors_total`.
 
+Un sink que no es `log`, `none`, `sqs`, `kinesis` ni `kafka` se agrega con `events.RegisterSink`, desde `init()`. El nombre se guarda en minúsculas, sin espacios al inicio ni al final. Un nombre vacío, una fábrica nil, un nombre de los cinco incluidos o un registro repetido hacen pánico al cargar el proceso. `events.options` es un mapa libre: los cinco sinks incluidos lo ignoran y el registrado lo lee en `SinkDeps.Config`, que ya trae los defaults. La fábrica también recibe el contexto, el logger y el registerer de Prometheus. Un nombre que no está registrado falla la carga, y el error lista los sinks que sí existen. `WithDefaults` pasa `events.sink` a minúsculas antes de construir el destino.
+
 ### Reputación de JA4
 
 `reputation.enabled` en falso no consulta Valkey y el aggregator se niega a arrancar. El `guardian-config.yml` de la raíz lo deja apagado. `deploy/compose/config/guardian.sqs.yml` lo enciende, con peso `ja4_reputation` 50. Si está encendido y ese peso es 0, la carga del YAML falla: la señal se calcularía y no sumaría.
@@ -386,7 +388,9 @@ Cada evento con JA4 e `ip_hash` entra en un HyperLogLog `gd:<app>:ja4ips:{<ja4>}
 
 Si las IPs distintas de la ventana llegan a `min_distinct_ips` (50 por defecto), el aggregator escribe `gd:<app>:ja4rep:{<ja4>}` con ese conteo y TTL `ttl` (30 minutos). El log deja una línea `ja4_marcado`.
 
-En la cadena protegida, `Reputation` va después de `JA4Mismatch`. Si el veredicto trae JA4, hace un `GET` de esa marca con tope `lookup_timeout` (20 ms). Un valor presente marca `JA4Reputation` y el scorer suma `ja4_reputacion`. Una clave ausente deja la señal en falso. Un error de Valkey también la deja en falso, escribe `reputation no disponible` y no guarda esa respuesta: el siguiente request vuelve a preguntar. Las respuestas buenas y las ausencias se cachean `cache_ttl` (10 segundos), hasta 10 000 JA4; al pasar de ese tope la caché se vacía. `POST /__guardian/verify` no consulta la reputación.
+En la cadena protegida, `Reputation` va después de `JA4Mismatch`. El paso no conoce a Valkey: recibe un `reputation.Lookup`. `Bad` dice si el JA4 está marcado, el conteo y el error. Ante un error devuelve `false` y el error, y el middleware sigue. `*Reader` es la implementación de Valkey. Otro store cumple la misma interfaz sin cambiar el middleware. Un `Lookup` nil deja el paso apagado.
+
+Si el veredicto trae JA4, `*Reader` hace un `GET` de esa marca con tope `lookup_timeout` (20 ms). Un valor presente marca `JA4Reputation` y el scorer suma `ja4_reputacion`. Una clave ausente deja la señal en falso. Un error de Valkey también la deja en falso, escribe `reputation no disponible` y no guarda esa respuesta: el siguiente request vuelve a preguntar. Las respuestas buenas y las ausencias se cachean `cache_ttl` (10 segundos), hasta 10 000 JA4; al pasar de ese tope la caché se vacía. `POST /__guardian/verify` no consulta la reputación.
 
 ### Admin API
 
@@ -468,7 +472,7 @@ internal/configsource/        archivo, fsnotify, poll, SIGHUP y snapshot de la c
 internal/apps/                tabla de hosts y 421
 internal/acl/                 bloqueos y allowlist en Valkey
 internal/admin/               Admin API: token, ACL y recarga
-internal/events/              evento del veredicto, HMAC de la IP, buffer, SQS, Kinesis y Kafka
+internal/events/              evento del veredicto, HMAC de la IP, buffer y sinks, incluidos o registrados
 internal/fingerprint/         huella HTTP y política JA4
 internal/ja4source/           origen del JA4: tls, cloudfront o none
 internal/goodbot/             verificación DNS de bots conocidos
@@ -477,7 +481,7 @@ internal/middleware/          cadena, señales, desafío, modo y spans
 internal/tracing/             OTLP/HTTP, muestreo y Traceparent hacia el upstream
 internal/policy/              monitor o enforce por prefijo; label route
 internal/ratelimit/           Valkey, memoria, failover y un store por app
-internal/reputation/          HyperLogLog por JA4 y la marca que lee el proxy
+internal/reputation/          HyperLogLog por JA4 y Lookup para el proxy
 internal/rules/               honeypots, denegaciones y rutas
 internal/scoring/             pesos, umbrales y decisión
 internal/testutil/            contenedor de Valkey para tests con -tags=integration
@@ -491,6 +495,10 @@ scripts/pprof-capture.sh      perfiles de la Admin API durante la carga
 docs/perf.md                  overhead medido y el pool de buffers
 docs/perf.en.md               la misma nota, en inglés
 README.en.md                  esta documentación, en inglés
+docs/index.html               sitio del proyecto, en español e inglés
+LICENSE                       Apache 2.0
+NOTICE                        titular del copyright
+.github/FUNDING.yml           enlaces de donación
 Dockerfile                    imagen distroless de guardian o del upstream
 ```
 
@@ -697,7 +705,8 @@ ja4:
 | `tracing.sample_ratio` | no | `0` | Fracción de trazas nuevas, de 0 a 1. El ejemplo usa `1` |
 | `tracing.trust_incoming` | no | `false` | Continúa el `Traceparent` de un peer en `trusted_proxies` |
 | `events.enabled` | no | `false` | Emite un evento por petición de la cadena protegida |
-| `events.sink` | no | `log` | `log`, `none`, `sqs`, `kinesis` o `kafka`. Otro valor falla el arranque |
+| `events.sink` | no | `log` | `log`, `none`, `sqs`, `kinesis`, `kafka`, o un nombre registrado con `events.RegisterSink`. Se guarda en minúsculas. Otro valor falla el arranque y el error lista los válidos |
+| `events.options` | no | vacío | Mapa libre para un sink registrado. Los cinco sinks incluidos lo ignoran |
 | `events.buffer` | no | `1024` | Capacidad del canal. `0` vuelve a 1024. Un valor negativo falla el arranque |
 | `events.batch_size` | no | `100` | Eventos por lote en SQS, Kinesis y Kafka. `0` vuelve a 100. Fuera de 1 a 500 falla el arranque |
 | `events.flush_interval` | no | `1s` | Un lote incompleto sale igual al cumplirse este plazo. Un valor negativo falla el arranque |
@@ -747,7 +756,7 @@ La carga también rechaza la configuración cuando:
 - `ja4.source` no es `tls`, `cloudfront` ni `none`, o `cloudfront` se usa sin `trusted_proxies`.
 - una entrada de `ja4.tools` no tiene `name`, el JA4 no tiene la forma `10_12_12` en minúsculas o el mismo JA4 aparece dos veces.
 - `tracing.enabled` es verdadero y falta `tracing.endpoint`, o `tracing.sample_ratio` queda fuera de 0 a 1.
-- `events.enabled` es verdadero y `events.sink` no es `log`, `none`, `sqs`, `kinesis` ni `kafka`.
+- `events.enabled` es verdadero y `events.sink` no es `log`, `none`, `sqs`, `kinesis`, `kafka` ni un nombre registrado con `events.RegisterSink`.
 - `events.sink` es `sqs` y `events.sqs.queue_url` no es una URL `http` o `https` con host.
 - `events.sink` es `kinesis` y falta `events.kinesis.stream_name`.
 - `events.sink` es `kafka` y falta un broker `host:puerto` o el topic, `key` no es `ip_hash`, `ja4` ni `none`, la compresión no es una de las cinco, `linger` sale de 0 a 1 s, o `delivery_timeout` sale de 1 s a 5 s.
@@ -1063,3 +1072,7 @@ export GUARDIAN_ADMIN_TOKEN="$(grep GUARDIAN_ADMIN_TOKEN deploy/compose/.env | c
 ```bash
 docker run --rm -v "$PWD":/work -w /work prom/prometheus:v3.16.0 promtool test rules alerts_test.yml
 ```
+
+## Licencia y sitio
+
+El código está bajo la licencia Apache 2.0 (`LICENSE`). `NOTICE` nombra al titular, Fabio Hernando Arias Vera. El sitio es [fharias.github.io/guardian-scrapy](https://fharias.github.io/guardian-scrapy/), servido desde `docs/index.html`, en español e inglés. `.github/FUNDING.yml` apunta a [paypal.me/fharias](https://paypal.me/fharias) y a esa página. El botón de la página abre [PayPal](https://www.paypal.com/donate/?hosted_button_id=HGYXKTCE3HEUA).
