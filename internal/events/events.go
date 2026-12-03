@@ -85,6 +85,10 @@ type Config struct {
 	SQS     SQSConfig     `yaml:"sqs"`
 	Kinesis KinesisConfig `yaml:"kinesis"`
 	Kafka   KafkaConfig   `yaml:"kafka"`
+
+	// Options es la config libre de un sink registrado con RegisterSink.
+	// Los sinks incluidos la ignoran.
+	Options map[string]any `yaml:"options"`
 }
 
 func (c Config) Validate() error {
@@ -112,7 +116,9 @@ func (c Config) Validate() error {
 			errs = append(errs, err)
 		}
 	default:
-		errs = append(errs, fmt.Errorf("events.sink %q no es válido: usa log, none, sqs, kinesis o kafka", c.Sink))
+		if _, ok := lookupSink(sink); !ok {
+			errs = append(errs, fmt.Errorf("events.sink %q no es válido: usa %s", c.Sink, strings.Join(SinkNames(), ", ")))
+		}
 	}
 	if c.Buffer < 0 {
 		errs = append(errs, errors.New("events.buffer no puede ser negativo"))
@@ -279,6 +285,10 @@ func NewSink(cfg Config, log *slog.Logger, reg prometheus.Registerer) (Sink, err
 		cancel()
 		return NewBatcher(sender, cfg, log, reg), nil
 	default:
-		return nil, fmt.Errorf("events.sink %q no es válido: usa log, none, sqs, kinesis o kafka", cfg.Sink)
+		f, ok := lookupSink(cfg.Sink)
+		if !ok {
+			return nil, fmt.Errorf("events.sink %q no es válido: usa %s", cfg.Sink, strings.Join(SinkNames(), ", "))
+		}
+		return f(context.Background(), SinkDeps{Config: cfg, Logger: log, Registerer: reg})
 	}
 }
