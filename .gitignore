@@ -34,3 +34,6 @@ deploy/compose/.env
 
 *.patch
 prof-*/
+
+# logs locales
+*.log

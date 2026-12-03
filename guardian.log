@@ -1,3 +1,0 @@
-{"time":"2026-11-13T10:06:29.686913-05:00","level":"INFO","msg":"ja4","source":"cloudfront"}
-{"time":"2026-11-13T10:06:29.687007-05:00","level":"INFO","msg":"listener","addr":":8080","proxy_protocol":false,"trusted":["10.0.0.0/8"]}
-{"time":"2026-11-13T10:06:29.687403-05:00","level":"INFO","msg":"listener_tls","addr":":8443","cert":"certs/localhost.pem"}
