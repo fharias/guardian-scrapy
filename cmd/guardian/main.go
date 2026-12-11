@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -132,7 +133,16 @@ func main() {
 	}
 	var repReader reputation.Lookup
 	if cfg.Reputation.Enabled {
-		repReader = reputation.NewReader(rdb, cfg.Reputation) // uno para todas las apps
+		switch store := strings.ToLower(strings.TrimSpace(cfg.Reputation.Store)); store {
+		case "", reputation.StoreRedis:
+			repReader = reputation.NewReader(rdb, cfg.Reputation) // uno para todas las apps
+		default:
+			repReader, err = reputation.NewLookup(store, reputation.LookupDeps{Config: cfg.Reputation, Logger: logger})
+			if err != nil {
+				logger.Error("reputation", "err", err)
+				os.Exit(1)
+			}
+		}
 	}
 	logger.Info("reputation", "enabled", cfg.Reputation.Enabled,
 		"min_distinct_ips", cfg.Reputation.MinDistinctIPs, "cache_ttl", cfg.Reputation.CacheTTL.String())

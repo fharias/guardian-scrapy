@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,7 @@ const (
 // binarios (guardian y aggregator) del MISMO archivo: una sola fuente de verdad.
 type Config struct {
 	Enabled        bool          `yaml:"enabled"`
+	Store          string        `yaml:"store"`            // "" o "redis" = el incluido; otro nombre = registrado con RegisterLookup
 	Window         time.Duration `yaml:"window"`           // ventana de IPs distintas; default 1h
 	Bucket         time.Duration `yaml:"bucket"`           // tamaño de cada HLL; default 10m
 	MinDistinctIPs int64         `yaml:"min_distinct_ips"` // umbral para marcar el JA4; default 50
@@ -73,6 +75,9 @@ func (c Config) Validate() error {
 		return nil
 	}
 	var errs []error
+	if !KnownStore(c.Store) {
+		errs = append(errs, fmt.Errorf("reputation.store %q no está registrado (disponibles: %s)", c.Store, strings.Join(LookupNames(), ", ")))
+	}
 	if c.Bucket <= 0 || c.Window <= 0 {
 		errs = append(errs, errors.New("reputation.window y reputation.bucket deben ser > 0"))
 	} else {
