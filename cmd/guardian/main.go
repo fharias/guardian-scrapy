@@ -55,7 +55,10 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	src := configsource.NewFileSource(*path, *poll, logger)
+	src, err := configsource.Open(*path, *poll, logger)
+	if err != nil {
+		log.Fatal(err)
+	}
 	// cfg es la config de ARRANQUE: todo lo que requiere reinicio (listen, TLS,
 	// upstream, Redis, events, tracing, rate/burst...) se lee de aquí una sola
 	// vez. Lo recargable (incluida la sección apps) se lee del snapshot vigente
